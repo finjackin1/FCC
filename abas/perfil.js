@@ -78,4 +78,25 @@ function prepararConfig() {
   return { env: { CLAUDE_CONFIG_DIR: C.configClaude() }, settingsArg: tem ? ['--settings', settings] : [], settings: tem ? settings : null };
 }
 
-module.exports = { prepararConfig, garantirJuncao, juntar, JUNCOES, SO_CONTA };
+// 02/12 (his request: accounts per chat): config folder for one account that is NOT the one logged in at conta\config, so two
+// accounts can run chats at the same time. Same data folders (junctions into perfil\claude: conversations are shared), own login.
+// The login of one account lives in ONE place at a time: this folder is the truth while chats use it (refresh tokens rotate).
+const expira = (txt) => { try { return Number(JSON.parse(txt).claudeAiOauth.expiresAt) || 0; } catch { return 0; } };   // bigger = fresher login
+function prepararContaPasta(email, credSalvo, contaSalva) {
+  const dir = C.contaPasta(email); fs.mkdirSync(dir, { recursive: true });
+  for (const n of JUNCOES) garantirJuncao(path.join(dir, n), path.join(C.perfilClaude(), n));
+  const md = '@' + path.relative(dir, path.join(C.perfilClaude(), 'CLAUDE.md')).replace(/\\/g, '/') + '\n', fmd = path.join(dir, 'CLAUDE.md');
+  let atual = null; try { atual = fs.readFileSync(fmd, 'utf8'); } catch { }
+  if (atual !== md) fs.writeFileSync(fmd, md, 'utf8');
+  const fc = path.join(dir, '.credentials.json'); let doDir = ''; try { doDir = fs.readFileSync(fc, 'utf8'); } catch { }
+  if (credSalvo && expira(credSalvo) > expira(doDir)) { const t = fc + '.fcc-tmp'; fs.writeFileSync(t, credSalvo, 'utf8'); fs.renameSync(t, fc); }
+  const fj = path.join(dir, '.claude.json'); let j = null; try { j = JSON.parse(fs.readFileSync(fj, 'utf8')); } catch { }
+  if (!j) { try { j = JSON.parse(fs.readFileSync(path.join(C.configClaude(), '.claude.json'), 'utf8')); } catch { j = {}; } }   // base: same onboarding/trust state as the main folder
+  if (contaSalva && JSON.stringify(j.oauthAccount) !== JSON.stringify(contaSalva)) { j.oauthAccount = contaSalva; const t = fj + '.fcc-tmp'; fs.writeFileSync(t, JSON.stringify(j, null, 2), 'utf8'); fs.renameSync(t, fj); }
+  else if (!lst(fj)) fs.writeFileSync(fj, JSON.stringify(j, null, 2), 'utf8');
+  return dir;
+}
+// login of that folder (to save back into conta\contas); null when it has none
+function lerLoginPasta(email) { try { return fs.readFileSync(path.join(C.contaPasta(email), '.credentials.json'), 'utf8'); } catch { return null; } }
+
+module.exports = { prepararConfig, garantirJuncao, juntar, JUNCOES, SO_CONTA, prepararContaPasta, lerLoginPasta, expira };

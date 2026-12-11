@@ -9,7 +9,7 @@ const nota = path.join(d, 'docs', 'PARADA.md'); fs.writeFileSync(nota, 'velho');
 
 function montar(lim = 1000, espera = 200) {
   const trocas = [], avisos = [];
-  const P = PASS({ limite: () => lim, aberta: (c) => !c.fechado, trocar: (c) => trocas.push({ cont: c.continuar }), aviso: (c, mil) => avisos.push(mil), espera });
+  const P = PASS({ limite: () => lim > 0 ? { suave: lim * 0.8, duro: lim * 1.25 } : null, aberta: (c) => !c.fechado, trocar: (c) => trocas.push({ cont: c.continuar }), aviso: (c, mil) => avisos.push(mil), espera });
   const conversa = (x = {}) => ({ o: { dir: d }, sessao: 'abc', perms: new Map(), fila: { itens: [], por(t) { this.itens.push(t); } }, ctxAgora: 5000, ...x });
   return { P, trocas, avisos, conversa };
 }
@@ -49,6 +49,11 @@ async function unidade() {
 }
 function fiacao() {   // main.js really passes the switches and calls this module
   const m = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  // 28/11: auto limit = real ceiling read from the CLI, old 100k default migrated
+  { const src = m.match(/function limitePassagem\(c\) \{[\s\S]*?\n\}/)[0], OP = { passagem: 'auto' }; const L = new Function('OP', src + '; return limitePassagem;')(OP);
+    ok(L({}) === null, 'auto sem teto conhecido não troca'); const x = L({ ctxLim: 167000 }); ok(x.suave === 117000 && x.duro === 142000, 'auto troca perto do teto real');
+    OP.passagem = '0'; ok(L({ ctxLim: 167000 }) === null, 'passagem=0 desliga'); OP.passagem = '50000'; ok(L({}).duro === 62500, 'número fixo ainda vale'); }
+  ok(m.includes("OP.passagem = '0'") && m.includes("passagem: '0'") && m.includes('c.ctxLim = t'), 'troca de conversa desligada por padrão');
   ok(/CLAUDE_CODE_DISABLE_BACKGROUND_TASKS = '1'/.test(m), 'ajudante preso à conversa ligado');
   ok(/BASH_MAX_TIMEOUT_MS = '3600000'/.test(m), 'comando longo pode durar até 1 hora');
   ok(/PASSAGEM\.ver\(c, true\)/.test(m) && /PASSAGEM\.ver\(c\)/.test(m), 'confere o limite no meio e no fim');
@@ -63,7 +68,7 @@ async function vivo() {
   const abrir = (o) => { const f = fila(), sessao = crypto.randomUUID(); return { o, sessao, fila: f, perms: new Map(), q: S.query({ prompt: f.iter, options: { cwd: dir, env, sessionId: sessao, pathToClaudeCodeExecutable: claude, settingSources: [], strictMcpConfig: true, model: process.env.FCC_MODELO || 'haiku', effort: 'low', permissionMode: 'bypassPermissions', allowDangerouslySkipPermissions: true, includePartialMessages: true, systemPrompt: 'Follow instructions literally.' } }) }; };
   let velha = abrir({ dir }), nova = null, trocou = null, acabou;
   const pronto = new Promise(r => acabou = r), passos = () => [1, 2, 3, 4, 5, 6].filter(n => fs.existsSync(path.join(dir, `p${n}.txt`)));
-  const P = PASS({ limite: () => 1000, aberta: (c) => !c.fechado, aviso: () => { }, trocar: (c) => { trocou = { continuar: c.continuar, feitos: passos().length }; c.fechado = true; c.fila.fechar(); try { c.q.close(); } catch { } nova = abrir({ dir, passagem: true }); ouvir(nova); nova.fila.por(`[New conversation: state in docs\\PARADA.md; read it and continue.]\n\nContinue the task now; do not stop until it is done or you need the user.`); } });
+  const P = PASS({ limite: () => ({ suave: 800, duro: 1250 }), aberta: (c) => !c.fechado, aviso: () => { }, trocar: (c) => { trocou = { continuar: c.continuar, feitos: passos().length }; c.fechado = true; c.fila.fechar(); try { c.q.close(); } catch { } nova = abrir({ dir, passagem: true }); ouvir(nova); nova.fila.por(`[New conversation: state in docs\\PARADA.md; read it and continue.]\n\nContinue the task now; do not stop until it is done or you need the user.`); } });
   function ouvir(c) { (async () => { try { for await (const m of c.q) { c.msgT = Date.now();
     if (m.type === 'stream_event' && !m.parent_tool_use_id && m.event.type === 'message_start') { const u = m.event.message.usage; c.ctxAgora = u.input_tokens + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0); if (c.ctx0 == null) c.ctx0 = c.ctxAgora; }
     if (m.type === 'assistant' && !m.parent_tool_use_id && m.message.content.some(b => b.type === 'tool_use')) P.ver(c, true);

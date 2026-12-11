@@ -9,6 +9,10 @@ O que ele faz:
 - mostra quanto da sessão e da semana já foi usado e quando o limite volta, em cada conta guardada (dá para trocar de conta sem novo login);
 - tem um chat livre, fora de qualquer projeto, e uma janelinha de assistente (Ctrl+Alt+Espaço) que pode responder em voz alta;
 - dá ao Claude ferramentas próprias: trocar de modelo e pensamento conforme a tarefa, registrar onde o trabalho parou, pedir uma segunda opinião, avisar no Windows quando terminar e usar um navegador que aparece no painel **Prévia**;
+- abre duas conversas lado a lado (arraste um projeto ou uma conversa para a área do chat);
+- mostra o plano do Claude em tópicos curtos, com um botão para responder a cada um, e sugere em qual conta executar;
+- quando o limite de uma conta acaba, passa sozinho para a próxima conta que ainda tem uso;
+- tem uma **IA local** opcional, que roda no seu PC sem internet (veja abaixo);
 - guarda regras, skills e memórias numa pasta `perfil` ao lado do programa. Copiou a pasta, levou tudo junto para outro PC.
 
 ## Baixar e usar
@@ -29,6 +33,15 @@ Na pasta ficam só o `FCC.exe`, as licenças e a pasta `modulos`, com os arquivo
 | `ferramentas`, `temp`, `inventario` | programas portáteis, arquivos temporários e a lista do que foi instalado neste PC. |
 
 Algumas coisas não cabem dentro da pasta, como um programa que o Claude instalou no Windows a seu pedido. O FCC anota cada uma delas na janela **Pasta do FCC**, com o botão para desinstalar.
+
+## IA local (opcional)
+
+No menu de modelos há a opção **IA local**: uma IA que roda na sua placa de vídeo, sem conta e sem internet (a não ser para pesquisar na web). Ela não vem no zip. Para usar:
+
+1. Baixe o [llama.cpp](https://github.com/ggml-org/llama.cpp/releases) para Windows (versão Vulkan) e extraia em `ferramentas\llama.cpp`, de modo que exista `ferramentas\llama.cpp\llama-server.exe`.
+2. Coloque um modelo `.gguf` em `ferramentas\modelos` (testado com Qwen3.5 4B em Q4_K_M). Com mais de um modelo na pasta, escreva o nome do arquivo escolhido em `ferramentas\modelos\escolhido.txt`.
+
+Uma placa com 4 GB de memória livre já basta para o modelo de 4B. Ela é bem mais fraca que o Claude: serve para tarefas simples ou quando o limite acabou.
 
 ## Atualização
 

@@ -1,13 +1,16 @@
 // Claude's own browser (24/11, user request): every time Claude needs a browser it uses the Prévia panel (a <webview> the user sees).
 // main.js registers the guest page (registrar) and serves these tools in the in-process "fcc" MCP server.
 'use strict';
-let PAG = null;   // guest webContents of the Prévia panel
+// PAINEL = guest webContents of the Prévia panel; JAN = Prévia opened in its own window (02/12): while it is open the tools use it
+let PAINEL = null, JAN = null;
+const vivo = (wc) => wc && !wc.isDestroyed() ? wc : null;
+const pag = () => vivo(JAN) || vivo(PAINEL);
 const esperar = (ms) => new Promise(r => setTimeout(r, ms));
 
-function registrar(wc) {
-  PAG = wc;
-  wc.setWindowOpenHandler(({ url }) => { if (/^https?:/i.test(url)) wc.loadURL(url).catch(() => { }); return { action: 'deny' }; });   // popups open in the same panel
-  wc.on('destroyed', () => { if (PAG === wc) PAG = null; });
+function registrar(wc, janela) {
+  if (janela) JAN = wc; else PAINEL = wc;
+  wc.setWindowOpenHandler(({ url }) => { if (/^https?:/i.test(url)) wc.loadURL(url).catch(() => { }); return { action: 'deny' }; });   // popups open in the same page
+  wc.on('destroyed', () => { if (JAN === wc) JAN = null; if (PAINEL === wc) PAINEL = null; });
 }
 // webview params: no preload, no Node, only web/about pages
 function proteger(e, wp, params) {
@@ -15,11 +18,12 @@ function proteger(e, wp, params) {
   if (params.src && !/^(https?:|about:blank)/i.test(params.src)) e.preventDefault();
 }
 async function pagina(abrir, id) {
-  if (PAG && !PAG.isDestroyed()) { abrir(id); return PAG; }
+  if (vivo(JAN)) return JAN;   // separate window open: it is the browser
+  if (vivo(PAINEL)) { abrir(id); return PAINEL; }
   abrir(id);   // UI opens the Prévia panel (creates the webview)
-  for (let i = 0; i < 80 && !(PAG && !PAG.isDestroyed()); i++) await esperar(100);
-  if (!PAG) throw new Error('o painel Prévia não abriu');
-  const wc = PAG, t = Date.now();   // new webview: let its own first page load finish, or it replaces ours
+  for (let i = 0; i < 80 && !pag(); i++) await esperar(100);
+  if (!pag()) throw new Error('o painel Prévia não abriu');
+  const wc = pag(), t = Date.now();   // new webview: let its own first page load finish, or it replaces ours
   while ((!wc.getURL() || wc.isLoading()) && Date.now() - t < 10000) await esperar(100);
   return wc;
 }
@@ -83,7 +87,7 @@ async function rodar(nome, a, abrir, id) {
     let img = null;
     for (let i = 0; i < 3 && !(img && !img.isEmpty()); i++) { try { wc.invalidate(); await esperar(150 * (i + 1)); img = await Promise.race([wc.capturePage(), esperar(3000).then(() => null)]); } catch { } }
     if (!img || img.isEmpty()) throw new Error('não consegui a foto (janela do FCC minimizada ou escondida?). Use navegador_ler.');
-    return { imagem: img.toPNG().toString('base64') };
+    return { imagem: require('./foto').encolher(img).toPNG().toString('base64') };
   }
   throw new Error('ferramenta desconhecida ' + nome);
 }
@@ -94,4 +98,4 @@ function ferramentas(S, z, id, abrir) {
     catch (e) { return { content: [{ type: 'text', text: 'erro: ' + e.message }], isError: true }; }
   }));
 }
-module.exports = { registrar, proteger, ferramentas, DEFS };
+module.exports = { registrar, proteger, ferramentas, DEFS, rodar, atual: pag };

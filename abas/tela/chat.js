@@ -6,6 +6,7 @@ window.CHAT = (() => {
     { id: 'opus', n: 'Opus 5.5', d: 'raciocínio complexo' },
     { id: 'sonnet', n: 'Sonnet 5.5', d: 'dia a dia, mais rápido' },
     { id: 'haiku', n: 'Haiku 5.5', d: 'rápido, para coisa simples' },
+    { id: 'local', n: 'IA local', d: 'roda no seu PC, sem limite · abre conversa nova' },   // 11/12: local.js
   ];
   const ESF = [['low', 'Baixo', 'responde rápido e pensa pouco'], ['medium', 'Médio', 'equilíbrio entre rapidez e cuidado'], ['high', 'Alto', 'pensa mais antes de agir'],
     ['xhigh', 'Muito alto', 'para problema difícil · mais lento'], ['max', 'Máximo', 'pensa o quanto precisar · gasta mais do limite']];
@@ -19,7 +20,7 @@ window.CHAT = (() => {
     volta: '<path d="M6 3.5 2.5 7 6 10.5M3 7h6.5a3.5 3.5 0 0 1 0 7H8"/>',
     relogio: '<path d="M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM8 4.8V8l2.2 1.6"/>',
     lampada: '<path d="M6 12.5h4M6.5 14h3M8 2a4 4 0 0 0-2.3 7.3c.5.4.8.9.8 1.5V11h3v-.2c0-.6.3-1.1.8-1.5A4 4 0 0 0 8 2z"/>', seta: '<path d="M6 3.5 10.5 8 6 12.5"/>',
-    doc: '<path d="M4 2h5l3 3v9H4zM9 2v3h3"/>', term: '<path d="M2.5 3h11v10h-11zM5 6.5 7 8.5 5 10.5M8.5 10.5h3"/>', lapis: '<path d="M10.5 3 13 5.5 6 12.5H3.5V10z"/>',
+    doc: '<path d="M4 2h5l3 3v9H4zM9 2v3h3"/>', term: '<path d="M2.5 3h11v10h-11zM5 6.5 7 8.5 5 10.5M8.5 10.5h3"/>', lapis: '<path d="M10.5 3 13 5.5 6 12.5H3.5V10z"/>', chev: '<path d="M6 4l4 4-4 4"/>',
     busca: '<path d="M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10zM10.6 10.6 14 14"/>', nuvem: '<path d="M4.5 12h7a2.5 2.5 0 0 0 .3-5A3.5 3.5 0 0 0 5 6.2 3 3 0 0 0 4.5 12z"/>',
     ok: '<path d="M3 8.5l3 3 7-7"/>', x: '<path d="M4 4l8 8M12 4l-8 8"/>', parar: '<path d="M5 5h6v6H5z" fill="currentColor"/>', escudo: '<path d="M8 2 13 4v4c0 3-2.2 5-5 6-2.8-1-5-3-5-6V4z"/>',
     cima: '<path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/>', clipe: '<path d="M10.5 5 6 9.5a1.4 1.4 0 0 0 2 2L13 6.5a2.8 2.8 0 0 0-4-4L4 7.5a4.2 4.2 0 0 0 6 6l3-3"/>',
@@ -143,16 +144,48 @@ window.CHAT = (() => {
   const giroG = ['·', '✢', '✳', '✶', '✻', '✽'];
   const giro = (parado) => parado ? '✻' : giroG[Math.floor(Date.now() / 160) % giroG.length];
   function permTitulo(p) {
-    const quem = 'O Claude';
+    const quem = p.ia === 'local' ? 'A IA local' : 'O Claude';
     if (p.tool === 'Bash' || p.tool === 'PowerShell') return [`${quem} quer rodar um comando`, p.input.description || p.input.command, p.tool];
     if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(p.tool)) return [`${quem} quer mudar um arquivo`, relativo(p.input.file_path || p.input.notebook_path, p.dir), p.tool === 'Write' ? 'criar' : 'editar'];
     if (p.tool === 'WebFetch') return [`${quem} quer abrir uma página`, p.input.url, 'internet'];
     if (p.tool === 'WebSearch') return [`${quem} quer pesquisar na internet`, p.input.query, 'pesquisa'];
     const f = ferramenta(p.tool, p.input, p.dir); return [`${quem} quer usar ${p.tool.replace(/^mcp__(.+?)__/, '')}`, f.alvo, p.tool.startsWith('mcp__') ? 'conector' : 'ferramenta'];
   }
+  // plan split by ## / ### titles (no titles: by paragraph); never inside a ``` block
+  function partesPlano(s) {
+    const L = String(s || '').replace(/\r/g, '').split('\n'), tit = l => /^#{2,3}\s/.test(l), porTit = L.some(tit), P = []; let cur = [], cerca = false;
+    const fecha = () => { if (cur.join('').trim()) P.push(cur.join('\n')); cur = []; };
+    for (const l of L) { if (/^\s*```/.test(l)) cerca = !cerca;
+      if (!cerca && (porTit ? tit(l) : !l.trim())) { fecha(); if (!porTit) continue; } cur.push(l); }
+    fecha(); return P.length ? P : [String(s || '')];
+  }
+  const temNotas = p => Object.values(p.notas || {}).some(v => v && v.trim());
+  // 06/12 (pedido dele): the card shows only the plan's "## Resumo" (plain words); the rest is for the executor. No Resumo: first part that isn't just a title.
+  function resumoPlano(s) {
+    const L = String(s || '').replace(/\r/g, '').split('\n'), a = L.findIndex(l => /^#{1,3}\s*resumo\b/i.test(l));
+    if (a >= 0) { let b = L.findIndex((l, k) => k > a && /^#{1,3}\s/.test(l)); if (b < 0) b = L.length; const r = L.slice(a + 1, b).join('\n').trim(); if (r) return r; }
+    const P = partesPlano(s); return P.find(x => x.split('\n').some(l => l.trim() && !/^#/.test(l))) || P[0];
+  }
+  // 06/12 (pedido dele): each Resumo topic (bullet; no bullets: paragraph) gets its own answer button. Marker stripped, continuation lines kept.
+  function topicosResumo(s) {
+    const L = resumoPlano(s).split('\n'), mk = /^\s{0,3}(?:[-*+]|\d+[.)])\s+/, T = [];
+    if (!L.some(l => mk.test(l))) return resumoPlano(s).split(/\n\s*\n/).map(x => x.trim()).filter(Boolean);
+    for (const l of L) { if (mk.test(l)) T.push(l.replace(mk, '')); else if (l.trim() && T.length) T[T.length - 1] += '\n' + l.trim(); else if (l.trim()) T.push(l.trim()); }
+    return T.length ? T : [resumoPlano(s)];
+  }
+  const executorPlano =(s, modelo) => ((/Executor\s*[*_]*\s*:\s*[*_]*\s*(sonnet|opus)/i.exec(s || '') || [])[1] || (/opus/i.test(modelo || '') ? 'opus' : /sonnet/i.test(modelo || '') ? 'sonnet' : '')).toLowerCase();
+  // 02/12 + 06/12: last line of the plan card = who executes and in which account (chip picks the account when there are 2+; estimate goes to the tooltip)
+  function quemExecutaHTML(p, i) {
+    const r = p.rec, nm = e => esc(String(e || '').split('@')[0]), ex = p.exec ? p.exec[0].toUpperCase() + p.exec.slice(1) : 'o modelo atual';
+    const conta = p.contaExec || (r && r.atual) || p.contaAtual;
+    let dica = '';
+    if (r) { const c = r.contas.find(x => x.email === r.rec) || {};
+      dica = r.nenhuma ? `Nenhuma conta aguenta o plano inteiro (precisa ~${r.precisa}% das 5 h); ${nm(r.rec)} tem mais limite (${c.livre}% livre).` : `Recomendada: ${nm(r.rec)} (sobra ~${Math.max(0, r.sobra)}% das 5 h)${r.grosseira ? ', estimativa grosseira' : ''}.`; }
+    return `<div class="pl-conta"><span>Quem faz: <b>${esc(ex)}</b></span>${r ? `<button class="chip" data-acao="plConta" data-i="${i}" title="${esc(dica)} Clique para trocar a conta.">Conta: ${nm(conta)}${ico('chev', 'chev')}</button>` : conta ? `<span>Conta: <b>${nm(conta)}</b></span>` : ''}</div>`;
+  }
   function permHTML(p, i) {
     if (p.resp) {
-      const r = { ok: ['ok', 'Permitido'], cadeia: ['ok', 'Permitido em cadeia nesta tarefa'], sempre: ['ok', 'Permitido sempre nesta pasta'], negado: ['x', 'Negado'], respondido: ['ok', 'Respondido'], aprovado: ['ok', 'Plano aprovado'], cancelado: ['x', 'Cancelado'] }[p.resp] || ['ok', 'Permitido'];
+      const r = { ok: ['ok', 'Permitido'], cadeia: ['ok', 'Permitido em cadeia nesta tarefa'], sempre: ['ok', 'Permitido sempre nesta pasta'], negado: ['x', 'Negado'], respondido: ['ok', 'Respondido'], aprovado: ['ok', 'Plano aprovado'], notas: ['lapis', 'Notas enviadas: o Claude vai refazer o plano'], cancelado: ['x', 'Cancelado'] }[p.resp] || ['ok', 'Permitido'];
       return `<div class="c-feito">${ico(r[0])}${r[1]}${p.resumo ? ': ' + esc(p.resumo) : ''}</div>`;
     }
     if (p.tool === 'AskUserQuestion') {
@@ -167,7 +200,11 @@ window.CHAT = (() => {
       h += multi ? `<div class="bs"><button class="c-btn prim" data-act="permresp:${i}">Responder <kbd>Enter</kbd></button><button class="c-btn" data-act="perm:negado">Pular <kbd>Esc</kbd></button></div>` : `<div class="bs"><button class="c-btn" data-act="perm:negado">Pular <kbd>Esc</kbd></button></div>`;
       return h + '</div>';
     }
-    if (p.tool === 'ExitPlanMode') return `<div class="c-perm"><div class="tt">${ico('escudo')}O Claude preparou um plano</div><div class="oq plano c-ia">${md(p.input.plan || '')}</div><div class="bs"><button class="c-btn prim" data-act="perm:aprovado">Aprovar <kbd>1</kbd></button><button class="c-btn" data-act="perm:negado">Pedir mudanças <kbd>Esc</kbd></button></div></div>`;
+    // 02/12 (pedido dele): plan in parts, each with a pencil for a note; with any note the main button sends the notes instead of approving
+    if (p.tool === 'ExitPlanMode') { const P = topicosResumo(p.input.plan), N = p.notas || {}, com = temNotas(p);
+      return `<div class="c-perm"><div class="tt">${ico('escudo')}O Claude preparou um plano</div><div class="oq plano">${P.map((x, k) => { const n = N[k], ab = n != null;
+        return `<div class="pl-parte pl-top${ab ? ' anotada' : ''}"><div class="c-ia">${md(x)}</div><button class="pl-lapis" data-act="plnota:${i}-${k}" title="Responder a este tópico">${ico('lapis')}</button>${ab ? `<textarea class="pl-nota" data-nota="${i}-${k}" rows="2" placeholder="Sua resposta sobre este tópico…">${esc(n)}</textarea>` : ''}</div>`; }).join('')}</div>${quemExecutaHTML(p, i)}
+        <div class="bs">${com ? `<button class="c-btn prim" data-act="perm:notas" title="O Claude refaz o plano com as suas notas e mostra de novo">Enviar notas <kbd>1</kbd></button>` : `<button class="c-btn prim" data-act="perm:aprovado">Aprovar <kbd>1</kbd></button>`}<button class="c-btn" data-act="perm:negado">Pedir mudanças <kbd>Esc</kbd></button></div></div>`; }
     const [tt, oq, tipo] = permTitulo(p);
     return `<div class="c-perm"><div class="tt">${ico('escudo')}${esc(tt)}</div><div class="oq">${esc(oq)}<span>${esc(tipo)}</span></div>
             <div class="bs"><button class="c-btn prim" data-act="perm:cadeia" title="Permite esta ação e todas as próximas desta tarefa sem perguntar cada microcoisa">Permitir em cadeia <kbd>1</kbd></button><button class="c-btn" data-act="perm:ok" title="Permite só esta ação">Só esta <kbd>2</kbd></button><button class="c-btn" data-act="perm:sempre" title="Permite toda a cadeia nesta pasta">Sempre nesta pasta <kbd>3</kbd></button><button class="c-btn" data-act="perm:negado">Negar <kbd>Esc</kbd></button></div></div>`;
@@ -208,7 +245,8 @@ window.CHAT = (() => {
   const rodapeVivo = (t, parado) => emFundo(t) ? (f => ({ g: giro(parado), s: `${tempo(Math.max(1, Math.round((Date.now() - f.t0) / 1000)))}${f.prog ? ' · ' + f.prog : f.n ? ` · ${f.n} ações` : ''}${semNovidade(f.tUlt)} · o Claude continua quando terminar` }))(fundoInfo(t)) : ({ g: giro(parado), s: `${tempo(t.seg != null ? t.seg : Math.max(1, Math.round((Date.now() - t.t0) / 1000)))} pensando${tokResp(t) ? ` · ${fmtN(tokResp(t))} tokens` : ''} · Esc interrompe` });
   // queued messages (sent while it answers): below the reply, go when it ends; ✕ puts it back in the box
   const filaHTML = (t) => (t.fila || []).map((x, i) => `<div class="c-eu c-nafila">${esc(x)}<span class="c-fila-t">Na fila: vai quando ele terminar</span><button class="c-ed" data-act="desfila:${i}" title="Tirar da fila (volta para a caixa)">${ico('x')}</button></div>`).join('');
-  const esperaHTML = (t) => t.espera ? `<div class="c-eu c-espera" data-act="espera" title="Clique para editar antes de enviar">${esc(t.espera.txt)}<span class="c-fila-t">Enviando em 2,5 s · clique para editar</span><i class="c-barra" style="animation-delay:-${((Date.now() - t.espera.t0) / 1000).toFixed(2)}s"></i></div>` : '';
+  const esperaHTML = (t) => { const e = t.espera; if (!e) return ''; const dois = e.dur === 2000, n = (e.anexos || []).length;   // dois = 02/12 hold on every message (2 s, cancels)
+    return `<div class="c-eu c-espera" data-act="espera" title="${dois ? 'Clique para cancelar o envio' : 'Clique para editar antes de enviar'}">${esc(dois ? e.bruto : e.txt)}${dois && n ? `<span class="c-fila-t">${n} anexo${n > 1 ? 's' : ''}</span>` : ''}<span class="c-fila-t">${dois ? 'Enviando em 2 s · clique para cancelar' : 'Enviando em 2,5 s · clique para editar'}</span><i class="c-barra" style="${dois ? 'animation-duration:2s;' : ''}animation-delay:-${((Date.now() - e.t0) / 1000).toFixed(2)}s"></i></div>`; };
   function rodapeHTML(t, parado) { const f = esperaHTML(t) + filaHTML(t); return rodapeSo(t, parado) + (f ? `<div class="c-filas">${f}</div>` : ''); }
   function rodapeSo(t, parado) {
     const v = rodapeVivo(t, parado);
@@ -216,6 +254,8 @@ window.CHAT = (() => {
       <div class="c-trab-s">${v.s}</div></div></div>`;
     if (emFundo(t)) return `<div class="c-trab"><span class="claude-ast">${v.g}</span><div class="c-trab-t"><div class="c-ativ"><span class="c-ativ-t">${esc(fundoInfo(t).tit)}</span></div><div class="c-trab-s">${v.s}</div></div></div>`;
     if (t.estado === 'abrindo' && t.itens.length) return `<div class="c-trab">${claude()}Abrindo o Claude Code…</div>`;
+    if (t.ult && t.estado === 'esperando') { const u = t.ult, ms = u.s < 60 ? u.s + ' s' : Math.floor(u.s / 60) + ' min' + (u.s % 60 ? ' ' + (u.s % 60) + ' s' : ''), mil = (n) => n < 1000 ? String(n) : (n / 1000).toFixed(1).replace('.', ',') + ' mil';
+      return `<div class="c-fim" title="Gastos nesta resposta: ${mil(u.sai)} escritos pelo Claude, ${mil(u.novos)} de entrada nova, ${mil(u.cache)} lidos do cache (barato)">Pensou por ${ms} · ${mil(u.tok)} tokens</div>`; }
     return '';
   }
   // conversation goes in blocks (one per message or step group): UI swaps only changed block
@@ -347,5 +387,5 @@ window.CHAT = (() => {
     h += `<div class="rod"><button data-act="term">${ico('term')}${t.verTerm ? 'Voltar ao chat' : 'Ver o terminal'}<kbd>Ctrl+\`</kbd></button></div>`;
     return h;
   }
-  return { separaAnexos, refsAnexos, anexosHTML, MODELOS, ESF, PEDIDOS, nomeMod, nomeEsf, aplicar, itensBlocos, rodapeHTML, rodapeVivo, abrindoHTML, linhaHTML, cortinaHTML, esqueletoHTML, painelHTML, ferramenta };
+  return { partesPlano, resumoPlano, topicosResumo,executorPlano, temNotas, separaAnexos, refsAnexos, anexosHTML, MODELOS, ESF, PEDIDOS, nomeMod, nomeEsf, aplicar, itensBlocos, rodapeHTML, rodapeVivo, abrindoHTML, linhaHTML, cortinaHTML, esqueletoHTML, painelHTML, ferramenta };
 })();

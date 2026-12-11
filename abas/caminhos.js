@@ -25,6 +25,7 @@ const perfil = () => sob('perfil');
 const conta = () => sob('conta');
 const configClaude = () => sob('conta', 'config');
 const contas = () => sob('conta', 'contas');
+const contaPasta = (email) => sob('conta', 'config-contas', String(email).toLowerCase().replace(/[^a-z0-9@._-]/g, '_'));   // 02/12: config folder of an account that isn't the one in conta\config
 const perfilClaude = () => sob('perfil', 'claude');
 const regras = () => sob('perfil', 'regras');
 const casa = () => sob('perfil', 'casa');
@@ -38,4 +39,4 @@ const inventario = (...p) => sob('inventario', ...p);
 // Same rule Claude Code uses for the folder name under projects\.
 const chaveProjeto = (dir) => String(dir).replace(/[^a-zA-Z0-9]/g, '-');
 
-module.exports = { raiz, raizDoExe, ehDaRaiz, perfil, conta, configClaude, contas, perfilClaude, regras, casa, dados, perfilJson, projetos, ferramentas, temp, inventario, chaveProjeto };
+module.exports = { raiz, raizDoExe, ehDaRaiz, perfil, conta, configClaude, contas, contaPasta, perfilClaude, regras, casa, dados, perfilJson, projetos, ferramentas, temp, inventario, chaveProjeto };

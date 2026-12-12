@@ -90,21 +90,30 @@ module.exports = function (dep) {   // dep = { exe, modelos, conversas, pidArq, 
   const abs = (dir, f) => path.resolve(dir, String(f || ''));
   // log 12/12: ela chutava um caminho errado e tentava o mesmo 6 vezes (o arquivo estava em outra pasta do projeto) → o erro diz onde está
   function ondeEsta(f, raizes) {
-    const nome = path.basename(f).toLowerCase(), achou = [], fila = [...new Set(raizes.filter(Boolean))]; let vistos = 0;
-    while (fila.length && achou.length < 3 && vistos < 30000) {
+    let pai = path.dirname(f); while (pai !== path.dirname(pai) && !fs.existsSync(pai)) pai = path.dirname(pai);
+    const rz = [...new Set(raizes.filter(Boolean).map(r => path.resolve(r)))], dentro = (a, b) => { const r = path.relative(b, a); return !r.startsWith('..') && !path.isAbsolute(r); };
+    // log 12/12 (vodka): errou um arquivo dentro de A:\Downloads\vodka-win64 e a busca nos projetos sugeriu o main.rs de OUTRO projeto →
+    // procura só na parte do caminho que existe; nos projetos só quando essa parte é a raiz do disco ou fica acima deles
+    const base = pai !== path.dirname(pai) && !rz.some(r => dentro(r, pai)) ? [pai] : rz;
+    const nome = path.basename(f).toLowerCase(), achou = [], fila = base.slice(); let vistos = 0;
+    while (fila.length && achou.length < 20 && vistos < 30000) {
       const d = fila.shift(); let L = []; try { L = fs.readdirSync(d, { withFileTypes: true }); } catch { continue; }
       for (const x of L) { vistos++; const p = path.join(d, x.name);
         if (x.isDirectory()) { if (!/^(node_modules|\.git|target|bin|obj)$/i.test(x.name)) fila.push(p); } else if (x.name.toLowerCase() === nome) achou.push(p); }
     }
-    let pai = path.dirname(f); while (pai !== path.dirname(pai) && !fs.existsSync(pai)) pai = path.dirname(pai);
-    return achou.length ? `. Esse arquivo está em: ${achou.join(' | ')} (use esse caminho)` : `. A pasta mais próxima que existe é ${pai}; liste ela antes de tentar de novo`;
+    const fim = (p) => { const a = p.toLowerCase().split(/[\\/]/).reverse(), b = f.toLowerCase().split(/[\\/]/).reverse(); let k = 0; while (k < a.length && a[k] === b[k]) k++; return k; };
+    if (achou.length) return `. Esse arquivo está em: ${achou.sort((x, y) => fim(y) - fim(x)).slice(0, 3).join(' | ')} (use esse caminho)`;
+    let tem = []; try { tem = fs.readdirSync(pai, { withFileTypes: true }).map(x => x.name + (x.isDirectory() ? '\\' : '')); } catch { }
+    return `. Não há nenhum ${path.basename(f)} em ${pai}. Essa pasta tem: ${tem.slice(0, 40).join(', ') || '(vazia)'}${tem.length > 40 ? ` … (+${tem.length - 40})` : ''}. Escolha um destes; não invente nomes`;
   }
   function ferrRead(a, dir, est) {
     const f = abs(dir, a.file_path);
     if (!fs.existsSync(f)) throw new Error('não existe: ' + f + ondeEsta(f, [est && est.pasta, dir]));
     if (fs.statSync(f).isDirectory()) return fs.readdirSync(f, { withFileTypes: true }).slice(0, 300).map(x => x.name + (x.isDirectory() ? '\\' : '')).join('\n') || '(pasta vazia)';
     const L = fs.readFileSync(f, 'utf8').split(/\r?\n/), i0 = Math.max(1, parseInt(a.offset, 10) || 1), n = Math.max(1, Math.min(parseInt(a.limit, 10) || 400, 2000));
-    const out = L.slice(i0 - 1, i0 - 1 + n).map((l, k) => String(i0 + k).padStart(5) + '\t' + l).join('\n');
+    const parte = L.slice(i0 - 1, i0 - 1 + n), out = parte.map((l, k) => String(i0 + k).padStart(5) + '\t' + l).join('\n');
+    // o que foi lido (para não deixar ler de novo o mesmo trecho que ainda está na conversa)
+    if (est) est.lido = { f: f.toLowerCase(), mt: fs.statSync(f).mtimeMs, i0, i1: i0 - 1 + (out.length > 12000 ? out.slice(0, 12000).split('\n').length - 1 : parte.length), tot: L.length };
     return corta(out, 12000) + (i0 - 1 + n < L.length ? `\n(arquivo tem ${L.length} linhas; use offset para ler mais)` : '');
   }
   function ferrEdit(a, dir) {
@@ -278,7 +287,7 @@ module.exports = function (dep) {   // dep = { exe, modelos, conversas, pidArq, 
     // (allowedTools), rodam sem cartão de permissão. Na tela aparecem com o mesmo nome do Claude (mcp__fcc__...).
     const EXTRA = o.ferramentas || [], REQX = Object.fromEntries(EXTRA.map(t => [t.function.name, t.function.parameters.required || []]));
     const reqDe = (n) => REQ[n] || REQX[n] || null, ehExtra = (n) => !!REQX[n] && !REQ[n];
-    let modo = o.permissionMode || 'default', pensar = !o.thinking || o.thinking.type !== 'disabled', ac = null, fechado = false, ctxUsado = 0; const BUSCAS = {}, CHAMADAS = {};   // buscas e chamadas repetidas desta conversa (BUSCAS.pasta = pasta atual do PowerShell)
+    let modo = o.permissionMode || 'default', pensar = !o.thinking || o.thinking.type !== 'disabled', ac = null, fechado = false, ctxUsado = 0; const BUSCAS = {}, CHAMADAS = {}, LIDOS = new Map(); let REMOVIDOS = new Set();   // LIDOS: id da chamada Read → trecho lido; REMOVIDOS: resultados que o último pedido mandou encolhidos   // buscas e chamadas repetidas desta conversa (BUSCAS.pasta = pasta atual do PowerShell)
     const saida = [], acordar = []; const por = (m) => { saida.push(m); const a = acordar.shift(); if (a) a(); };
     const guardar = (m) => { j.tela.push({ ...m, n: j.msgs.length }); };
     // instruções mínimas, fixas na conversa (mesmo começo = o motor reaproveita o que já processou)
@@ -296,12 +305,23 @@ module.exports = function (dep) {   // dep = { exe, modelos, conversas, pidArq, 
     const janela = (ferr) => {   // cabe no contexto: sai o começo mais antigo (resultados de ferramenta primeiro)
       const fixo = Math.ceil((sistema().length + JSON.stringify(ferr || []).length) / 3);   // instruções + ferramentas (as do FCC são muitas) também ocupam
       const L = j.msgs.slice(), lim = Math.max(1000, (CTX - fixo - 2500) * 0.8 * aperto); let tot = L.reduce((s, m) => s + tam(m), 0);
-      for (let i = 0; tot > lim && i < L.length - 1; i++) if (L[i].role === 'tool' && String(L[i].content).length > 300) { tot -= tam(L[i]); L[i] = { ...L[i], content: '(resultado antigo removido para caber)' }; tot += tam(L[i]); }
+      const troca = (i, s) => { tot -= tam(L[i]); L[i] = { ...L[i], content: s }; tot += tam(L[i]); };
+      // log 12/12: ela leu o mesmo arquivo 9 vezes; as cópias velhas enchiam a janela e expulsavam a última → saem primeiro as leituras já repetidas mais abaixo
+      for (let i = 0; tot > lim && i < L.length - 1; i++) { const x = L[i].role === 'tool' && LIDOS.get(L[i].tool_call_id); if (!x) continue;
+        if (L.slice(i + 1).some(m => { const y = m.role === 'tool' && LIDOS.get(m.tool_call_id); return y && y.f === x.f && y.i0 <= x.i0 && y.i1 >= x.i1; })) troca(i, '(leitura antiga; o mesmo trecho deste arquivo foi lido de novo mais abaixo)'); }
+      for (let i = 0; tot > lim && i < L.length - 1; i++) if (L[i].role === 'tool' && String(L[i].content).length > 300) troca(i, LIDOS.has(L[i].tool_call_id) ? '(resultado antigo removido para caber; se ainda precisar, leia de novo só o trecho necessário com offset e limit)' : '(resultado antigo removido para caber)');
       // o último pedido de verdade nunca sai (sem ele o modelo de conversa do Qwen dá "No user query found", teste 12/12)
       let u = L.length - 1; while (u > 0 && !(L[u].role === 'user' && typeof L[u].content === 'string' && !L[u].content.startsWith('(programa)'))) u--;
       while (tot > lim && u > 0) { tot -= tam(L.shift()); u--; while (u > 0 && L[0].role !== 'user') { tot -= tam(L.shift()); u--; } }
-      for (let i = 0; tot > lim && i < L.length; i++) if (L[i].role === 'tool' && String(L[i].content).length > 1500) { tot -= tam(L[i]); L[i] = { ...L[i], content: corta(L[i].content, 1500) }; tot += tam(L[i]); }
+      for (let i = 0; tot > lim && i < L.length; i++) if (L[i].role === 'tool' && String(L[i].content).length > 1500) troca(i, corta(L[i].content, 1500));
+      const fica = new Set(L); REMOVIDOS = new Set(j.msgs.filter(m => m.role === 'tool' && !fica.has(m)).map(m => m.tool_call_id));
       return L;
+    };
+    const jaLido = (a) => {   // o mesmo trecho, do arquivo sem mudança, ainda inteiro na conversa → devolve essa leitura
+      let f, mt; try { f = abs(dir, a.file_path); const s = fs.statSync(f); if (!s.isFile()) return null; mt = s.mtimeMs; f = f.toLowerCase(); } catch { return null; }
+      const i0 = Math.max(1, parseInt(a.offset, 10) || 1), n = Math.max(1, Math.min(parseInt(a.limit, 10) || 400, 2000));
+      for (const [id, x] of [...LIDOS].reverse()) if (x.f === f && x.mt === mt && !REMOVIDOS.has(id) && x.i0 <= i0 && x.i1 >= Math.min(i0 + n - 1, x.tot)) return x;
+      return null;
     };
     const pedidosDoUsuario = () => j.msgs.filter(m => m.role === 'user' && typeof m.content === 'string').map(m => m.content);
 
@@ -394,7 +414,10 @@ module.exports = function (dep) {   // dep = { exe, modelos, conversas, pidArq, 
             let out, erro = false;
             const falta = c.input ? reqDe(c.name) : null, chave = c.input && c.name !== 'WebSearch' ? c.name + JSON.stringify(c.input) : null;
             // log 12/12: mesmo com o aviso ela repetiu a chamada até 6x → da 4ª vez em diante nem roda
+            const ja = c.name === 'Read' && c.input && jaLido(c.input);
             if (chave && CHAMADAS[chave] && CHAMADAS[chave].n >= 2) { out = '(programa) BLOQUEADO: você já fez esta chamada ' + (CHAMADAS[chave].n + 1) + ' vezes e o resultado foi sempre este:\n' + corta(CHAMADAS[chave].out, 1500) + '\nFaça outra coisa diferente ou explique ao usuário o que deu errado.'; erro = true; bloqueios++; }
+            // log 12/12: leu o mesmo shader.rs 9 vezes mudando só offset/limit (chamadas diferentes, o bloqueio acima não pegava)
+            else if (ja) { out = `(programa) BLOQUEADO: você já leu as linhas ${ja.i0}-${ja.i1} deste arquivo (de ${ja.tot}) e esse resultado está acima na conversa; o arquivo não mudou. Não leia de novo: use o que já tem e siga para o próximo passo (editar, outro arquivo, ou responder ao usuário).`; erro = true; bloqueios++; }
             else if (!c.input) { out = 'argumentos inválidos (JSON). Chame de novo com JSON válido.'; erro = true; mal++; }
             else if (!falta) { out = 'ferramenta desconhecida: ' + c.name + '. Use: ' + [...Object.keys(REQ), ...Object.keys(REQX)].join(', '); erro = true; mal++; }
             else if (falta.some(k => c.input[k] == null)) { out = 'faltou: ' + falta.filter(k => c.input[k] == null).join(', '); erro = true; mal++; }
@@ -405,7 +428,7 @@ module.exports = function (dep) {   // dep = { exe, modelos, conversas, pidArq, 
               if (p.behavior !== 'allow' && c.name === 'ExitPlanMode') planoMostrado = !/^O usuário anotou/.test(p.message || '');   // "Pedir mudanças" = espera ele; notas = refaz
               if (p.behavior !== 'allow') { out = (p.message || 'O usuário negou.') + (c.name === 'ExitPlanMode' || /^Modo Planejar/.test(p.message || '') ? '' : ' Não faça o mesmo de outro jeito: pare e pergunte o que ele quer.'); erro = true; if (p.interrupt) parar = true; }
               else if (c.name === 'ExitPlanMode') { planoMostrado = true; out = 'O usuário aprovou o plano. Execute agora, passo a passo, até terminar.'; }
-              else { try { out = await rodar(c.name, p.updatedInput || c.input, dir, sinal, BUSCAS); } catch (e) { out = 'erro: ' + e.message; erro = true; } }
+              else { BUSCAS.lido = null; try { out = await rodar(c.name, p.updatedInput || c.input, dir, sinal, BUSCAS); } catch (e) { out = 'erro: ' + e.message; erro = true; } if (BUSCAS.lido && !erro) LIDOS.set(c.id, BUSCAS.lido); }
             }
             if (sinal.aborted) throw new Error('parado');
             // log 11/12: ela rodava o mesmo comando que já tinha falhado várias vezes → na 2ª repetição igual (mesma chamada, mesmo resultado) avisa

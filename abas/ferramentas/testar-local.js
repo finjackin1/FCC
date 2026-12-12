@@ -61,6 +61,21 @@ const permite = (tool, input) => ({ behavior: 'allow', updatedInput: input });
     confere('respondeu 64', /64/.test(String(r.fim && r.fim.result)), String(r.fim && r.fim.result).slice(0, 300));
     c.q.close(); L.parar(); console.log(`${ok} ok, ${falhas} falhas.`); process.exit(falhas ? 1 : 0);
   }
+  // SO=releitura (12/12, log dele): caminho errado fora do projeto não sugere arquivo de outro projeto; mesmo trecho lido de novo = bloqueado
+  if (process.env.SO === 'releitura') {
+    const fora = path.join(TMP, 'fora', 'vodka'); fs.mkdirSync(fora, { recursive: true }); fs.writeFileSync(path.join(fora, 'README.md'), '# vodka\n');
+    fs.mkdirSync(path.join(PROJ, 'apps', 'src'), { recursive: true }); fs.writeFileSync(path.join(PROJ, 'apps', 'src', 'main.rs'), 'fn main() {}\n');
+    let e1 = ''; try { await L._rodar('Read', { file_path: path.join(fora, 'src', 'main.rs') }, PROJ, null, { pasta: PROJ }); } catch (e) { e1 = e.message; }
+    confere('fora do projeto: lista a pasta que existe, sem sugerir o main.rs do projeto', /README\.md/.test(e1) && !/apps/.test(e1), e1);
+    let e2 = ''; try { await L._rodar('Read', { file_path: path.join(PROJ, 'src', 'main.rs') }, PROJ, null, { pasta: PROJ }); } catch (e) { e2 = e.message; }
+    confere('dentro do projeto: ainda acha o arquivo em outra pasta', /apps[\\/]src[\\/]main\.rs/.test(e2), e2);
+    fs.writeFileSync(path.join(PROJ, 'longo.txt'), Array.from({ length: 120 }, (_, i) => 'linha ' + (i + 1)).join('\n') + '\nFIM: 4242');
+    const c = conversa('default', permite), r = await c.pedir('Leia o arquivo longo.txt três vezes seguidas, com três chamadas de Read uma depois da outra (não em paralelo), e depois me diga o número que aparece na última linha.', 600000);
+    const bloq = r.res.filter(x => /já leu as linhas/.test(String(x.content)));
+    confere('releitura do mesmo trecho foi bloqueada', bloq.length >= 1, JSON.stringify(r.usos).slice(0, 300));
+    confere('respondeu 4242', /4242/.test(String(r.fim && r.fim.result)), String(r.fim && r.fim.result).slice(0, 300));
+    c.q.close(); L.parar(); console.log(`${ok} ok, ${falhas} falhas.`); process.exit(falhas ? 1 : 0);
+  }
   // SO=contexto CTX=6144 (12/12, erro dele "exceeds the available context size"): arquivo denso de código lido 3x não pode estourar
   if (process.env.SO === 'contexto') {
     const linha = (i) => `const v${i} = [0x${(i * 7919).toString(16)}, "C:\\\\a\\\\b${i}\\\\c.hlsl", {k:${i}}];`;

@@ -296,6 +296,15 @@ function acharClaude() {
   try { const r = cp.execSync('where claude', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).split(/\r?\n/).filter(Boolean); const exe = r.find(x => /\.exe$/i.test(x)) || r[0]; if (exe) return (CLAUDE_EXE = exe); } catch { }
   return null;
 }
+// 12/12 (his request: every dependency checked on start, installed on first run): Git Bash = Claude Code's Bash tool (optional per docs, but FCC rules use Bash)
+let GIT_BASH = '';
+function acharGitBash() {
+  if (GIT_BASH && fs.existsSync(GIT_BASH)) return GIT_BASH;
+  const cands = [C.ferramentas('git', 'bin', 'bash.exe'), process.env.CLAUDE_CODE_GIT_BASH_PATH, path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Git', 'bin', 'bash.exe'), path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Git', 'bin', 'bash.exe')];
+  for (const c of cands) if (c && fs.existsSync(c)) return (GIT_BASH = c);
+  try { const g = cp.execSync('where git', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).split(/\r?\n/).filter(Boolean)[0]; const b = g && path.resolve(path.dirname(g), '..', 'bin', 'bash.exe'); if (b && fs.existsSync(b)) return (GIT_BASH = b); } catch { }
+  return null;
+}
 // system snapshot around conversations/terminals (what got installed on this PC): never throws, never blocks the turn
 const VIGIAS = new Map();
 function iniciarVigia(chave) {
@@ -311,6 +320,7 @@ function cfgClaude(base, email) {         // account/profile split: env for any 
   let r;
   try { r = P.prepararConfig(); } catch (e) { logApp('perfil: ' + e.message); r = { env: { CLAUDE_CONFIG_DIR: C.configClaude() }, settings: null }; }
   const env = { ...(base || process.env), ...r.env, FCC_CONTAS: C.contas() };
+  const gb = acharGitBash(); if (gb && !env.CLAUDE_CODE_GIT_BASH_PATH) { env.CLAUDE_CODE_GIT_BASH_PATH = gb; if (gb.startsWith(C.ferramentas('git'))) env.PATH = path.resolve(path.dirname(gb), '..', 'cmd') + ';' + (env.PATH || env.Path || ''); }
   const pasta = email ? pastaDaConta(email) : null; if (pasta) env.CLAUDE_CONFIG_DIR = pasta;   // 02/12: chat of another account = its own login folder
   return { env, settings: r.settings };
 }
@@ -842,6 +852,8 @@ const ETAPAS = [
   { id: 'vc', nome: 'Visual C++ (peça do Windows)', admin: true,
     checa: () => { try { return /Installed\s+REG_DWORD\s+0x1/.test(cp.execSync('reg query "HKLM\\SOFTWARE\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x64" /v Installed', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })); } catch { return false; } },
     codigo: BAIXAR + "$f = Baixar 'https://aka.ms/vs/17/release/vc_redist.x64.exe' 'vc_redist.x64.exe'\n$p = Start-Process $f -ArgumentList '/install /quiet /norestart' -Wait -PassThru\nif (@(0, 1638, 3010) -notcontains $p.ExitCode) { throw \"o instalador do Visual C++ devolveu $($p.ExitCode)\" }" },
+  { id: 'git', nome: 'Git (terminal Bash do Claude)', checa: () => !!acharGitBash(),   // portable, inside FCC's ferramentas (no admin, no system install)
+    codigo: BAIXAR + "$GIT = '" + C.ferramentas('git').replace(/'/g, "''") + "'\n$r = Invoke-RestMethod 'https://api.github.com/repos/git-for-windows/git/releases/latest' -Headers @{ 'User-Agent' = 'FCC' }\n$a = $r.assets | Where-Object { $_.name -match '^PortableGit-.*-64-bit\\.7z\\.exe$' } | Select-Object -First 1\nif (-not $a) { throw 'não achei o Git portátil no GitHub' }\n$f = Baixar $a.browser_download_url $a.name\nNew-Item -ItemType Directory -Force -Path $GIT | Out-Null\n$p = Start-Process $f -ArgumentList ('-o\"' + $GIT + '\"'), '-y' -Wait -PassThru -WindowStyle Hidden\nRemove-Item $f -Force -ErrorAction SilentlyContinue\nif (-not (Test-Path (Join-Path $GIT 'bin\\bash.exe'))) { throw \"o Git não apareceu (código $($p.ExitCode))\" }" },
   { id: 'claude', nome: 'Claude Code', checa: () => !!acharClaude(),
     codigo: "& { Invoke-RestMethod https://claude.ai/install.ps1 | Invoke-Expression } *>> (Join-Path $DIR 'claude-instalador.txt')\nif (-not (Test-Path (Join-Path $env:USERPROFILE '.local\\bin\\claude.exe'))) { throw 'o instalador terminou, mas o claude.exe não apareceu' }" },
 ];
@@ -1011,7 +1023,8 @@ ipcMain.handle('conta-esquecer', (e, email) => { try { fs.unlinkSync(arqConta(em
 // login without terminal: hidden "claude auth login"; UI shows "finish in browser" and returns to Account by itself when done
 let LOGIN = null;
 ipcMain.handle('login-iniciar', async (e, email) => {
-  const c = acharClaude(); if (!c) return { erro: 'Não achei o Claude Code neste Windows.' };
+  if (!acharClaude() && !QUIETO) await preparar(true);   // 12/12: adding an account on a PC without Claude Code installs it first
+  const c = acharClaude(); if (!c) return { erro: 'Não consegui instalar o Claude Code: veja relatorios\\preparar.txt.' };
   if (LOGIN) { try { LOGIN.p.kill(); } catch { } LOGIN = null; }
   guardarContaAtual(ultimaConta);
   const env = cfgClaude().env; for (const k of Object.keys(env)) if (/^CLAUDE_CODE_|^CLAUDECODE$|^CLAUDE_PID$/.test(k)) delete env[k];

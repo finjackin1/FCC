@@ -859,17 +859,23 @@ async function porPasta(d) { if (!d) return false; const L = pastasOP(); if (!L.
 /* ---------- primeiro uso (24/11, pedido dele): entrar na conta → tutorial enquanto instala o que falta → pasta de projetos ---------- */
 let BOAS = null;   // { faltam, ocupado, inst, instalou, inst$ }
 const instalarFundo = () => api.preparar(true).then(r => aviso(r && !r.falhou ? 'Tudo instalado.' : 'Algo não instalou: veja relatorios\\preparar.txt.')).catch(() => { });
-function boas(faltam) { BOAS = { faltam: faltam || [] }; $('#boas')?.remove(); const el = document.createElement('div'); el.className = 'boas'; el.id = 'boas'; document.body.appendChild(el); boasDesenha(); }
+function boas(faltam) { BOAS = { faltam: faltam || [] }; $('#boas')?.remove(); const el = document.createElement('div'); el.className = 'boas'; el.id = 'boas'; document.body.appendChild(el); boasDesenha();
+  if (BOAS.faltam.length) boasInstalar(); }
+// 12/12 (his request): first run installs what is missing by itself, no button
+function boasInstalar() { const B = BOAS; B.ocupado = true; B.instalou = true; B.inst = 'Instalando sozinho (1 a 3 minutos). Não feche o FCC.'; boasDesenha();
+  B.inst$ = api.preparar(true).catch(() => null).then(r => { if (BOAS !== B) return; B.ocupado = false; B.inst = '';
+    if (!r || r.falhou || r.faltam.length) { B.faltam = (r && r.faltam) || B.faltam; B.instalou = false; return boasDesenha('A instalação não terminou: veja relatorios\\preparar.txt. Clique para tentar de novo.'); }
+    B.faltam = []; CONTA = r.conta; if (CONTA.estado === 'ok') return boasEntrou(); boasDesenha('Tudo instalado. Agora entre com sua conta.'); }); }
 function boasDesenha(msg, abriu) {
   const el = $('#boas'), B = BOAS; if (!el || !B) return; const F = B.faltam, semClaude = F.some(f => f.id === 'claude');
   const falta = F.length ? `<div class="boas-falta"><b>Falta neste PC</b>${F.map(f => `<span>${ic('mais')}${esc(f.nome)}</span>`).join('')}<small>${esc(B.inst || (semClaude ? 'O Claude Code é preciso para entrar. Ao clicar no botão eu instalo tudo isso (1 a 3 minutos).' : 'Ao clicar no botão eu instalo isso em segundo plano, enquanto você vê o tutorial.'))}</small></div>` : '';
   el.innerHTML = `<div class="boas-card"><h1 class="saudacao">${ic('faisca')}Bem-vindo ao FCC</h1><p>Entre com sua conta do Claude para começar. O navegador abre no site do Claude; quando você terminar lá, o FCC percebe sozinho.</p>${falta}
-    <button class="btn prim boas-bt" data-acao="boasEntrar"${B.ocupado ? ' disabled' : ''}>${B.ocupado ? 'Esperando…' : F.length ? 'Instalar e entrar' : 'Entrar com o Claude'}</button>
+    <button class="btn prim boas-bt" data-acao="boasEntrar"${B.ocupado ? ' disabled' : ''}>${B.ocupado ? (B.inst ? 'Instalando…' : 'Esperando…') : F.length ? 'Instalar e entrar' : 'Entrar com o Claude'}</button>
     <p class="fraco">${esc(msg || '')}${abriu ? ' <button class="lnk" data-acao="loginAbrir">Abrir o navegador de novo</button>' : ''}</p></div>`;
 }
 function boasEntrou() {
   const B = BOAS, el = $('#boas'); if (!B) return; el?.classList.add('sai'); setTimeout(() => el?.remove(), 260);
-  B.inst$ = B.faltam.length && !B.instalou ? instalarFundo() : Promise.resolve();
+  B.inst$ = B.faltam.length && !B.instalou ? instalarFundo() : (B.inst$ || Promise.resolve());
   aviso('Entrou como ' + CONTA.email + '.'); irInicio(); mostrar(true);
   const depois = () => B.inst$.then(boasPasta);
   if (ler('ca-tour-inicio', false)) depois(); else setTimeout(() => tour(TOURS.inicio, 'inicio', depois), 400);
@@ -877,10 +883,6 @@ function boasEntrou() {
 function boasPasta() { BOAS = null; if (ler('ca-boas-pasta', false)) return; gravar('ca-boas-pasta', true);
   janela('Seus projetos', '<p>Você já tem uma pasta com seus projetos?</p><p class="fraco">Cada pasta dentro dela vira um projeto na barra lateral. Dá para mudar depois em Opções, Projetos.</p>' +
     '<div class="bts-jan"><button class="btn" data-acao="fechar">Depois</button><button class="btn" data-acao="boasCriar">Criar uma pasta</button><button class="btn prim" data-acao="boasTenho">Tenho, escolher</button></div>', 'pastas'); }
-// conta já entrou mas falta algo no PC: pergunta antes de instalar
-function perguntarFaltam(F) {
-  janela('Falta algo neste PC', '<p>Para tudo funcionar falta instalar: <b>' + F.map(f => esc(f.nome)).join(', ') + '</b>.</p><p class="fraco">Instalo em segundo plano; você pode continuar usando o FCC.</p>' +
-    '<div class="bts-jan"><button class="btn" data-acao="fechar">Agora não</button><button class="btn prim" data-acao="instalarFaltam">Instalar</button></div>', 'faltam'); }
 
 const cart = (ico, nome, sub, direita = '') => '<div class="op-cart"><span class="op-ico">' + ic(ico) + '</span><span class="nome">' + nome + '<small>' + sub + '</small></span>' + direita + '</div>';
 
@@ -1050,7 +1052,6 @@ const A = {
     LOGIN_ON = true; const r = await api.loginIniciar(email).catch(e => ({ erro: e.message })); if (r && r.erro) { LOGIN_ON = false; est.textContent = 'Não deu: ' + r.erro; b.disabled = false; } },
   loginAbrir() { api.loginAbrir(); },
   fechar() { fecharJan(); },
-  instalarFaltam() { fecharJan(); aviso('Instalando em segundo plano…'); instalarFundo(); },
   async boasEntrar() { const B = BOAS; if (!B || B.ocupado) return; B.ocupado = true; boasDesenha();
     if (B.faltam.some(f => f.id === 'claude')) { const r = await api.preparar(true).catch(() => null); B.instalou = true; B.inst = '';
       if (!r || r.faltam.length || r.falhou) { B.ocupado = false; B.faltam = (r && r.faltam) || B.faltam; return boasDesenha('A instalação não terminou: veja relatorios\\preparar.txt e tente de novo.'); }
@@ -1479,7 +1480,7 @@ Object.assign(A, {
 /* ---------- início ---------- */
 mostrar(true); desenharLado(true); carregarRasc();
 PREP = api.preparar().then(r => { CONTA = (r && r.conta) || { estado: 'sem' }; const F = (r && r.faltam) || [];
-  if (CONTA.estado === 'ok') { api.contas().then(L => { CONTAS = L || []; }); lerUso(); if (F.length && !D.teste) perguntarFaltam(F); }
+  if (CONTA.estado === 'ok') { api.contas().then(L => { CONTAS = L || []; }); lerUso(); if (F.length && !D.teste) { aviso('Instalando o que falta: ' + F.map(f => f.nome).join(', ') + '…'); instalarFundo(); } }
   else if (!D.teste) boas(F);
   refazLado(); if (atual.tipo === 'inicio' || atual.tipo === 'nova') { const tx = $('#txt')?.value; atual.texto = tx; mostrar(true); } }).catch(() => { CONTA = { estado: 'sem' }; })
   .finally(() => setTimeout(() => { if (!BOAS && !$('.tampa') && !ler('ca-tour-inicio', false) && atual.tipo === 'inicio' && !TOUR && !D.teste?.roteiro) tour(TOURS.inicio, 'inicio'); }, 700));
